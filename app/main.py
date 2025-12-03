@@ -1,10 +1,7 @@
-from flask import Flask, jsonify
+# app/main.py
+from fastapi import FastAPI
+app = FastAPI()
 
-app = Flask(__name__)
-
-@app.route("/")
-def health():
-    return jsonify({"status": "ok"})
-
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8080)
+@app.get("/")
+def root():
+    return {"status": "ok"}

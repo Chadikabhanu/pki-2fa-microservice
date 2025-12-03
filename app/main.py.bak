@@ -1,0 +1,71 @@
+# app/main.py
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+import pyotp
+from pathlib import Path
+from typing import Optional
+
+from app.auth import load_private_key, try_decrypt_seed
+from app.utils import to_base32_secret, masked_preview
+
+app = FastAPI(title="PKI-TOTP Microservice (dev)")
+
+# In-memory cache for dev
+_cached = {"base32_secret": None, "raw_secret_preview": None}
+
+def load_and_prepare_seed():
+    """
+    Load or decrypt seed and produce base32 secret suitable for pyotp.
+    Caches result in _cached.
+    """
+    if _cached["base32_secret"]:
+        return _cached
+
+    # STEP 1: Try decrypted seed (using RSA private key)
+    encrypted_paths = ["encrypted_seed.bin", "encrypted_seed.b64"]
+    for p in encrypted_paths:
+        fp = Path(p)
+        if fp.exists():
+            try:
+                key = load_private_key()
+                raw = try_decrypt_seed(key, p)
+                secret = to_base32_secret(raw)
+                _cached["base32_secret"] = secret
+                _cached["raw_secret_preview"] = masked_preview(secret)
+                return _cached
+            except Exception:
+                pass
+
+    # STEP 2: fallback: load seed.txt for dev
+    raw_path = Path("seed.txt")
+    if raw_path.exists():
+        raw = raw_path.read_text().strip()
+        secret = to_base32_secret(raw)
+        _cached["base32_secret"] = secret
+        _cached["raw_secret_preview"] = masked_preview(secret)
+        print("Seed loaded (masked):", _cached["raw_secret_preview"])
+        return _cached
+
+    raise RuntimeError("No seed found: expected encrypted_seed.* or seed.txt")
+
+@app.get("/")
+def root():
+    return {"status": "ok"}
+
+@app.get("/seed-preview")
+def seed_preview():
+    load_and_prepare_seed()
+    return {"seed_preview": _cached["raw_secret_preview"]}
+
+class VerifyReq(BaseModel):
+    token: str
+    window: Optional[int] = 1
+
+@app.post("/verify")
+def verify(req: VerifyReq):
+    load_and_prepare_seed()
+    secret = _cached["base32_secret"]
+    totp = pyotp.TOTP(secret)
+    ok = totp.verify(req.token, valid_window=req.window)
+    return {"verified": bool(ok)}
+

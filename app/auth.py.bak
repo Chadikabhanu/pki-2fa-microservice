@@ -1,0 +1,4 @@
+# app/auth.py
+def verify_user(user_id: str):
+    # Placeholder authentication logic
+    return True
